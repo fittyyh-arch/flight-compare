@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>Flight Compare - 机票比价</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#0f0c29;min-height:100vh;color:#fff}
+.container{max-width:1200px;margin:0 auto;padding:24px 20px}
+h1{text-align:center;font-size:2em;margin-bottom:4px}
+.sub{text-align:center;color:rgba(255,255,255,0.5);margin-bottom:28px;font-size:0.9em}
+/* Form */
+.panel{background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.1);border-radius:16px;padding:24px;margin-bottom:24px}
+.panel h2{font-size:1.1em;color:rgba(255,255,255,0.8);margin-bottom:16px}
+.form-row{display:flex;gap:14px;flex-wrap:wrap;margin-bottom:14px}
+.form-group{flex:1;min-width:150px}
+.form-group label{display:block;margin-bottom:5px;color:rgba(255,255,255,0.5);font-size:0.8em}
+.form-group select,.form-group input{width:100%;padding:10px 12px;border:1px solid rgba(255,255,255,0.15);border-radius:8px;background:rgba(255,255,255,0.06);color:#fff;font-size:0.9em}
+.form-group select option{background:#1a1a2e;color:#fff}
+/* Region tabs */
+.region-tabs{display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap}
+.region-tab{padding:8px 16px;border-radius:20px;border:1px solid rgba(255,255,255,0.15);background:transparent;color:rgba(255,255,255,0.6);cursor:pointer;font-size:0.85em;transition:all 0.2s}
+.region-tab.active{background:rgba(243,156,18,0.2);border-color:#f39c12;color:#f39c12}
+/* City checkboxes */
+.city-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px}
+.city-check{display:flex;align-items:center;gap:6px;padding:8px 10px;border-radius:8px;border:1px solid rgba(255,255,255,0.1);cursor:pointer;transition:all 0.2s;font-size:0.85em}
+.city-check:hover{border-color:rgba(255,255,255,0.3)}
+.city-check.checked{background:rgba(46,204,113,0.1);border-color:rgba(46,204,113,0.4)}
+.city-check input{display:none}
+.city-check .flag{font-size:1.1em}
+/* Buttons */
+.btn{padding:12px 28px;border:none;border-radius:10px;font-size:1em;cursor:pointer;font-weight:600;transition:all 0.2s}
+.btn-search{background:linear-gradient(135deg,#f39c12,#e67e22);color:#fff;width:100%;margin-top:8px}
+.btn-search:hover{transform:translateY(-2px);box-shadow:0 6px 20px rgba(243,156,18,0.3)}
+.btn-search:disabled{opacity:0.5;cursor:not-allowed;transform:none}
+.select-all{color:#f39c12;cursor:pointer;font-size:0.8em;margin-left:12px}
+</style>
+</head>
+<body>
+<div class="container">
+<h1>✈️ Flight Compare</h1>
+<p class="sub">开口航班比价工具 · 自动找到最便宜的去程和返程组合 · by Fitty</p>
+
+<!-- 搜索表单 -->
+<div class="panel">
+    <h2>搜索设置</h2>
+    <div class="form-row">
+        <div class="form-group">
+            <label>出发城市</label>
+            <select id="origin"></select>
+        </div>
+        <div class="form-group">
+            <label>出发日期</label>
+            <input type="date" id="departDate">
+        </div>
+        <div class="form-group">
+            <label>返程日期</label>
+            <input type="date" id="returnDate">
+        </div>
+        <div class="form-group">
+            <label>乘客人数</label>
+            <select id="passengers">
+                <option value="1">1人</option>
+                <option value="2" selected>2人</option>
+                <option value="3">3人</option>
+                <option value="4">4人</option>
+            </select>
+        </div>
+    </div>
+
+    <h2>目的地 <span class="select-all" id="selectAllBtn" onclick="toggleSelectAll()">全选</span></h2>
+    <div class="region-tabs" id="regionTabs"></div>
+    <div class="city-grid" id="cityGrid"></div>
+
+    <button class="btn btn-search" id="searchBtn" onclick="startSearch()">🔍 开始搜索</button>
+</div>
+
+<!-- 搜索进度 -->
+<div class="panel" id="progressPanel" style="display:none">
+    <h2>🔍 搜索进度</h2>
+    <div id="progressList"></div>
+    <div id="progressBar" style="margin-top:12px;height:4px;background:rgba(255,255,255,0.1);border-radius:2px;overflow:hidden">
+        <div id="progressFill" style="height:100%;background:#f39c12;width:0%;transition:width 0.3s"></div>
+    </div>
+</div>
+
+<!-- 结果区域 -->
+<div id="resultArea" style="display:none"></div>
+</div>
+
+<script>
+let citiesData = {};
+let selectedRegion = '';
+let allSelected = false;
+
+async function init() {
+    const resp = await fetch('/api/cities');
+    citiesData = await resp.json();
+    // 填充出发城市
+    const sel = document.getElementById('origin');
+    citiesData.origins.forEach(o => {
+        sel.innerHTML += `<option value="${o.code}">${o.city}</option>`;
+    });
+    // 填充区域标签
+    const tabs = document.getElementById('regionTabs');
+    citiesData.regions.forEach((r, i) => {
+        tabs.innerHTML += `<div class="region-tab ${i===0?'active':''}" onclick="switchRegion('${r.name}')">${r.name}</div>`;
+    });
+    switchRegion(citiesData.regions[0].name);
+    // 默认日期
+    const today = new Date();
+    const dep = new Date(today); dep.setDate(dep.getDate() + 60);
+    const ret = new Date(dep); ret.setDate(ret.getDate() + 10);
+    document.getElementById('departDate').value = dep.toISOString().slice(0,10);
+    document.getElementById('returnDate').value = ret.toISOString().slice(0,10);
+}
+
+function switchRegion(region) {
+    selectedRegion = region;
+    document.querySelectorAll('.region-tab').forEach(t => t.classList.toggle('active', t.textContent === region));
+    const grid = document.getElementById('cityGrid');
+    grid.innerHTML = '';
+    const regionObj = citiesData.regions.find(r => r.name === region);
+    if (!regionObj) return;
+    regionObj.cities.forEach(c => {
+        const checked = document.querySelector(`input[value="${c.code}"]`)?.checked ? 'checked' : '';
+        grid.innerHTML += `<label class="city-check ${checked}" onclick="setTimeout(()=>updateCheck(this),0)">
+            <input type="checkbox" value="${c.code}" ${checked}><span class="flag">${c.flag}</span>${c.city}
+        </label>`;
+    });
+}
+
+function updateCheck(el) {
+    el.classList.toggle('checked', el.querySelector('input').checked);
+}
+
+function toggleSelectAll() {
+    allSelected = !allSelected;
+    const checks = document.querySelectorAll('.city-check input');
+    checks.forEach(c => { c.checked = allSelected; updateCheck(c.parentElement); });
+    document.getElementById('selectAllBtn').textContent = allSelected ? '取消全选' : '全选';
+}
+
+function getSelectedCities() {
+    const codes = new Set();
+    // 收集所有区域中被选中的
+    citiesData.regions.forEach(region => {
+        region.cities.forEach(c => {
+            const el = document.querySelector(`input[value="${c.code}"]`);
+            if (el && el.checked) codes.add(c.code);
+        });
+    });
+    // 也检查当前显示的
+    document.querySelectorAll('.city-check input:checked').forEach(el => codes.add(el.value));
+    return [...codes];
+}
+
+async function startSearch() {
+    const codes = getSelectedCities();
+    if (codes.length === 0) { alert('请至少选择一个目的地城市'); return; }
+
+    const params = {
+        origin: document.getElementById('origin').value,
+        destinations: codes,
+        depart_date: document.getElementById('departDate').value,
+        return_date: document.getElementById('returnDate').value,
+    };
+
+    document.getElementById('searchBtn').disabled = true;
+    document.getElementById('searchBtn').textContent = '搜索中...';
+    document.getElementById('progressPanel').style.display = 'block';
+    document.getElementById('progressList').innerHTML = '';
+    document.getElementById('resultArea').style.display = 'none';
+    document.getElementById('progressFill').style.width = '0%';
+
+    const resp = await fetch('/api/search', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(params)});
+    const {task_id, total} = await resp.json();
+
+    // SSE 监听进度
+    const es = new EventSource(`/api/progress/${task_id}`);
+    let count = 0;
+    const results = [];
+
+    es.onmessage = (e) => {
+        const data = JSON.parse(e.data);
+        if (data.done) {
+            es.close();
+            showResults(data.results, params);
+            document.getElementById('searchBtn').disabled = false;
+            document.getElementById('searchBtn').textContent = '🔍 开始搜索';
+            return;
+        }
+        if (data.error && !data.city) return;
+        count++;
+        results.push(data);
+        document.getElementById('progressFill').style.width = `${(count/total)*100}%`;
+        const status = data.total ? `¥${data.out} + ¥${data.ret} = <strong style="color:#f39c12">¥${data.total}</strong>` : `<span style="color:#e74c3c">未获取到价格</span>`;
+        document.getElementById('progressList').innerHTML += `<div style="padding:8px 0;border-bottom:1px solid rgba(255,255,255,0.05);font-size:0.9em">${data.flag||''} ${data.city}（${data.country}）— ${status}</div>`;
+    };
+}
+
+function showResults(results, params) {
+    const pax = parseInt(document.getElementById('passengers').value);
+    const valid = results.filter(r => r.total).sort((a,b) => a.out - b.out);
+    const validRet = results.filter(r => r.total).sort((a,b) => a.ret - b.ret);
+
+    if (valid.length === 0) {
+        document.getElementById('resultArea').innerHTML = '<div class="panel"><h2>未找到有效价格</h2></div>';
+        document.getElementById('resultArea').style.display = 'block';
+        return;
+    }
+
+    // 计算开口航班最优组合
+    const combos = [];
+    const outSorted = [...valid];
+    const retSorted = [...validRet];
+    for (const o of outSorted) {
+        for (const r of retSorted) {
+            if (o.code !== r.code) {
+                combos.push({out_city: o, ret_city: r, total: o.out + r.ret});
+            }
+        }
+    }
+    combos.sort((a,b) => a.total - b.total);
+    const topCombos = combos.slice(0, 5);
+
+    // 同城往返最优
+    const sameCity = results.filter(r=>r.total).sort((a,b)=>a.total-b.total);
+
+    // 生成地图 SVG
+    const mapSvg = generateMap(topCombos[0], results.filter(r=>r.total));
+
+    let html = '';
+
+    // 最优方案
+    if (topCombos.length > 0) {
+        const best = topCombos[0];
+        html += `<div class="panel" style="border-color:rgba(46,204,113,0.4);background:rgba(46,204,113,0.05)">
+            <h2 style="color:#2ecc71">🏆 最省钱方案（开口航班）</h2>
+            <div style="text-align:center;margin:16px 0">
+                <div style="font-size:1.4em;font-weight:700">${best.out_city.flag} ${best.out_city.city} 进 → ${best.ret_city.flag} ${best.ret_city.city} 出</div>
+                <div style="font-size:2.5em;font-weight:800;color:#f39c12;margin:8px 0">¥${best.total.toLocaleString()}/人</div>
+                <div style="color:rgba(255,255,255,0.5)">去程 ¥${best.out_city.out.toLocaleString()} + 返程 ¥${best.ret_city.ret.toLocaleString()} · ${pax}人共 ¥${(best.total*pax).toLocaleString()}</div>
+            </div>
+        </div>`;
+    }
+
+    // 地图
+    html += `<div class="panel"><h2>🗺️ 路线地图</h2><div style="margin-top:12px">${mapSvg}</div></div>`;
+
+    // 开口组合 TOP5
+    html += `<div class="panel"><h2>📊 开口航班组合 TOP 5</h2><div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px;margin-top:12px">`;
+    const medals = ['🥇','🥈','🥉','4.','5.'];
+    topCombos.forEach((c, i) => {
+        html += `<div style="padding:16px;border-radius:12px;border:1px solid ${i<2?'rgba(243,156,18,0.4)':'rgba(255,255,255,0.1)'};background:${i<2?'rgba(243,156,18,0.05)':'transparent'}">
+            <div style="font-weight:600">${medals[i]} ${c.out_city.flag} ${c.out_city.city} 进 → ${c.ret_city.flag} ${c.ret_city.city} 出</div>
+            <div style="font-size:1.4em;font-weight:700;color:#f39c12;margin:6px 0">¥${c.total.toLocaleString()}/人</div>
+            <div style="color:rgba(255,255,255,0.4);font-size:0.8em">去 ¥${c.out_city.out.toLocaleString()} + 回 ¥${c.ret_city.ret.toLocaleString()} · ${pax}人共 ¥${(c.total*pax).toLocaleString()}</div>
+        </div>`;
+    });
+    html += `</div></div>`;
+
+    // 去程/返程分别排名
+    html += `<div class="panel"><h2>✈️ 单程价格明细</h2><div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:12px">`;
+    html += `<div><h3 style="color:rgba(255,255,255,0.5);font-size:0.85em;margin-bottom:8px">去程：${params.depart_date}</h3><table style="width:100%;border-collapse:collapse">`;
+    valid.forEach((r,i) => {
+        const style = i<3 ? 'color:#2ecc71;font-weight:600' : '';
+        html += `<tr><td style="padding:8px;border-bottom:1px solid rgba(255,255,255,0.05);${style}">${r.flag} ${r.city}</td><td style="padding:8px;border-bottom:1px solid rgba(255,255,255,0.05);text-align:right;${style}">¥${r.out.toLocaleString()}</td></tr>`;
+    });
+    html += `</table></div>`;
+    html += `<div><h3 style="color:rgba(255,255,255,0.5);font-size:0.85em;margin-bottom:8px">返程：${params.return_date}</h3><table style="width:100%;border-collapse:collapse">`;
+    validRet.forEach((r,i) => {
+        const style = i<3 ? 'color:#2ecc71;font-weight:600' : '';
+        html += `<tr><td style="padding:8px;border-bottom:1px solid rgba(255,255,255,0.05);${style}">${r.flag} ${r.city}</td><td style="padding:8px;border-bottom:1px solid rgba(255,255,255,0.05);text-align:right;${style}">¥${r.ret.toLocaleString()}</td></tr>`;
+    });
+    html += `</table></div></div></div>`;
+
+    document.getElementById('resultArea').innerHTML = html;
+    document.getElementById('resultArea').style.display = 'block';
+    document.getElementById('resultArea').scrollIntoView({behavior:'smooth'});
+}
+
+function generateMap(bestCombo, results) {
+    if (!bestCombo) return '';
+    const W = 700, H = 500;
+    // 简单墨卡托投影（欧洲范围）
+    function project(lat, lng) {
+        const x = ((lng + 15) / 55) * W;
+        const y = ((55 - lat) / 25) * H;
+        return [Math.max(20, Math.min(W-20, x)), Math.max(20, Math.min(H-20, y))];
+    }
+
+    let svg = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" style="width:100%;height:auto;background:rgba(0,0,0,0.2);border-radius:12px">`;
+    svg += `<defs><filter id="g"><feGaussianBlur stdDeviation="2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>`;
+
+    // 画所有城市点
+    results.forEach(r => {
+        if (!r.lat || !r.lng) return;
+        const [x, y] = project(r.lat, r.lng);
+        const isOut = r.code === bestCombo.out_city.code;
+        const isRet = r.code === bestCombo.ret_city.code;
+        const color = isOut ? '#2ecc71' : isRet ? '#e74c3c' : 'rgba(255,255,255,0.3)';
+        const radius = (isOut || isRet) ? 8 : 4;
+        svg += `<circle cx="${x}" cy="${y}" r="${radius}" fill="${color}" ${(isOut||isRet)?'filter="url(#g)"':''}/>`;
+        svg += `<text x="${x}" y="${y-12}" text-anchor="middle" fill="${color}" font-size="${(isOut||isRet)?'12':'9'}" font-weight="${(isOut||isRet)?'700':'400'}">${r.city}</text>`;
+        if (isOut) svg += `<text x="${x}" y="${y+18}" text-anchor="middle" fill="#2ecc71" font-size="9">✈️ 降落 ¥${r.out}</text>`;
+        if (isRet) svg += `<text x="${x}" y="${y+18}" text-anchor="middle" fill="#e74c3c" font-size="9">✈️ 起飞 ¥${r.ret}</text>`;
+    });
+
+    // 画路线
+    const [x1, y1] = project(bestCombo.out_city.lat, bestCombo.out_city.lng);
+    const [x2, y2] = project(bestCombo.ret_city.lat, bestCombo.ret_city.lng);
+    const mx = (x1+x2)/2, my = (y1+y2)/2 - 30;
+    svg += `<path d="M${x1},${y1} Q${mx},${my} ${x2},${y2}" stroke="#f39c12" stroke-width="2.5" fill="none" stroke-dasharray="6,4"/>`;
+    svg += `<text x="${mx}" y="${my+5}" text-anchor="middle" fill="#f39c12" font-size="10" font-weight="600">🚄 游玩路线</text>`;
+
+    // 图例
+    svg += `<rect x="10" y="${H-50}" width="180" height="42" rx="6" fill="rgba(0,0,0,0.5)"/>`;
+    svg += `<circle cx="24" cy="${H-34}" r="4" fill="#2ecc71"/><text x="34" y="${H-30}" fill="rgba(255,255,255,0.7)" font-size="9">去程降落城市</text>`;
+    svg += `<circle cx="24" cy="${H-18}" r="4" fill="#e74c3c"/><text x="34" y="${H-14}" fill="rgba(255,255,255,0.7)" font-size="9">返程起飞城市</text>`;
+    svg += `<line x1="110" y1="${H-34}" x2="130" y2="${H-34}" stroke="#f39c12" stroke-width="2" stroke-dasharray="3,2"/><text x="135" y="${H-30}" fill="rgba(255,255,255,0.7)" font-size="9">路线</text>`;
+
+    svg += '</svg>';
+    return svg;
+}
+
+init();
+</script>
+</body>
+</html>
